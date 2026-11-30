@@ -312,6 +312,9 @@ codeunit 149900 "Subc. Whse Receipt Last Op."
         // [THEN] Verify Ledger Entries: Capacity ledger entries created for last operation
         VerifyCapacityLedgerEntriesExist(ProductionOrder."No.", WorkCenter[2]."No.", Quantity);
 
+        // [THEN] The subcontracted operation is finished on the production order routing
+        VerifyRoutingLineIsFinished(PurchaseLine);
+
         // [THEN] The output is recorded once in the warehouse: the receipt wrote the receive bin and the output posting wrote nothing
         VerifyWarehouseEntryQuantity(Item."No.", Location.Code, ReceiveBin.Code, Quantity);
         VerifyWarehouseEntryQuantity(Item."No.", Location.Code, '', Quantity);
@@ -527,6 +530,18 @@ codeunit 149900 "Subc. Whse Receipt Last Op."
             WarehouseEntry.SetRange("Bin Code", BinCode);
         WarehouseEntry.CalcSums("Qty. (Base)");
         Assert.AreEqual(ExpectedQuantity, WarehouseEntry."Qty. (Base)", 'Warehouse Entry Quantity mismatch');
+    end;
+
+    local procedure VerifyRoutingLineIsFinished(PurchaseLine: Record "Purchase Line")
+    var
+        ProdOrderRoutingLine: Record "Prod. Order Routing Line";
+    begin
+        ProdOrderRoutingLine.Get(
+            "Production Order Status"::Released, PurchaseLine."Prod. Order No.", PurchaseLine."Routing Reference No.",
+            PurchaseLine."Routing No.", PurchaseLine."Operation No.");
+        Assert.AreEqual(
+            ProdOrderRoutingLine."Routing Status"::Finished, ProdOrderRoutingLine."Routing Status",
+            'The subcontracted operation should be finished after the warehouse receipt');
     end;
 
     local procedure VerifyCapacityLedgerEntriesExist(ProdOrderNo: Code[20]; WorkCenterNo: Code[20]; ExpectedOutputQuantity: Decimal)
