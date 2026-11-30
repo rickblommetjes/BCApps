@@ -13,9 +13,12 @@ using Microsoft.Inventory.Requisition;
 using Microsoft.Manufacturing.Document;
 using Microsoft.Manufacturing.MachineCenter;
 using Microsoft.Manufacturing.Planning;
+using Microsoft.Manufacturing.Reports;
+using Microsoft.Manufacturing.Routing;
 using Microsoft.Manufacturing.Setup;
 using Microsoft.Manufacturing.WorkCenter;
 using Microsoft.Purchases.Document;
+using Microsoft.Purchases.Vendor;
 using Microsoft.Warehouse.Ledger;
 using Microsoft.Warehouse.Structure;
 
@@ -34,9 +37,12 @@ codeunit 149928 "Subc. Legacy Mode Test"
     var
         Assert: Codeunit Assert;
         LibraryERMCountryData: Codeunit "Library - ERM Country Data";
+        LibraryInventory: Codeunit "Library - Inventory";
+        LibraryManufacturing: Codeunit "Library - Manufacturing";
         LibraryPlanning: Codeunit "Library - Planning";
         LibraryPurchase: Codeunit "Library - Purchase";
         LibraryRandom: Codeunit "Library - Random";
+        LibraryReportDataset: Codeunit "Library - Report Dataset";
         LibrarySetupStorage: Codeunit "Library - Setup Storage";
         LibraryTestInitialize: Codeunit "Library - Test Initialize";
         SubcLibraryMfgManagement: Codeunit "Subc. Library Mfg. Management";
@@ -106,6 +112,57 @@ codeunit 149928 "Subc. Legacy Mode Test"
         Assert.AreEqual(ReceiveBin.Code, WarehouseEntry."Bin Code", 'The warehouse entry should be posted to the bin of the purchase line.');
         Assert.AreEqual(Quantity, WarehouseEntry."Qty. (Base)", 'The warehouse entry should contain the received quantity.');
         SubcWarehouseLibrary.VerifyBinContents(Location.Code, ReceiveBin.Code, Item."No.", Quantity);
+    end;
+
+    [Test]
+    [HandlerFunctions('DetailedCalculationRequestPageHandler')]
+    procedure LegacyDetailedCalculationUsesWorkCenterCost()
+    var
+        Item: Record Item;
+        RoutingHeader: Record "Routing Header";
+        RoutingLine: Record "Routing Line";
+        Vendor: Record Vendor;
+        WorkCenter: Record "Work Center";
+        WorkCenterUnitCost: Decimal;
+        XmlParameters: Text;
+    begin
+        // [SCENARIO] With Legacy Subcontracting enabled, report "Detailed Calculation" uses the cost of the
+        // work center for an operation on a work center with a subcontractor.
+        Initialize();
+
+        // [GIVEN] Legacy Subcontracting is enabled
+        SetLegacySubcontracting(true);
+
+        // [GIVEN] A work center with a subcontractor and a unit cost
+        WorkCenterUnitCost := LibraryRandom.RandIntInRange(10, 100);
+        LibraryPurchase.CreateVendor(Vendor);
+        LibraryManufacturing.CreateWorkCenter(WorkCenter);
+        WorkCenter.Validate("Direct Unit Cost", WorkCenterUnitCost);
+        WorkCenter.Validate("Subcontractor No.", Vendor."No.");
+        WorkCenter.Validate("Indirect Cost %", 0);
+        WorkCenter.Validate("Overhead Rate", 0);
+        WorkCenter.Validate("Unit Cost", WorkCenterUnitCost);
+        WorkCenter.Modify(true);
+
+        // [GIVEN] An item with a routing that has a single operation on that work center
+        LibraryInventory.CreateItem(Item);
+        LibraryManufacturing.CreateRoutingHeader(RoutingHeader, RoutingHeader.Type::Serial);
+        LibraryManufacturing.CreateRoutingLine(RoutingHeader, RoutingLine, '', '10', RoutingLine.Type::"Work Center", WorkCenter."No.");
+        RoutingLine.Validate("Run Time", 1);
+        RoutingLine.Modify(true);
+        RoutingHeader.Validate(Status, RoutingHeader.Status::Certified);
+        RoutingHeader.Modify(true);
+        Item.Validate("Routing No.", RoutingHeader."No.");
+        Item.Modify(true);
+
+        // [WHEN] Report "Detailed Calculation" is run for the item
+        Commit();
+        Item.SetRecFilter();
+        XmlParameters := Report.RunRequestPage(Report::"Detailed Calculation");
+        LibraryReportDataset.RunReportAndLoad(Report::"Detailed Calculation", Item, XmlParameters);
+
+        // [THEN] The unit cost of the operation is the unit cost of the work center
+        LibraryReportDataset.AssertElementWithValueExists('ProdUnitCost', WorkCenterUnitCost);
     end;
 
     local procedure Initialize()
@@ -180,6 +237,12 @@ codeunit 149928 "Subc. Legacy Mode Test"
 #pragma warning restore AA0210
         PurchaseLine.FindFirst();
         PurchaseHeader.Get(PurchaseLine."Document Type", PurchaseLine."Document No.");
+    end;
+
+    [RequestPageHandler]
+    procedure DetailedCalculationRequestPageHandler(var DetailedCalculationRequestPage: TestRequestPage "Detailed Calculation")
+    begin
+        // Empty handler used to close the request page. We use default settings.
     end;
 }
 #endif
